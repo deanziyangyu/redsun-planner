@@ -22,6 +22,7 @@ host and Bluesky.
 | Two-round simulation | `planner.simulation` |
 | Operating-space traces | `planner.operating_map` |
 | Operating-point schedule and plan lowering | `planner.operating_schedule` |
+| Revisit window scoring and method 8 hybrid routes | `planner.revisit_cycle`, `planner.hybrid_revisit` |
 | HTML reports | `planner.report_html` |
 
 ```mermaid
@@ -77,3 +78,50 @@ paper and report titles, the top-level README introduction, this page, and the
 changelog. Do not prefix ordinary types (`SpartaPoint`, `SpartaEnvelope`, …), add
 a `planner sparta` command, or repeat the acronym in every visual heading. That
 keeps the name distinctive without making a new user read the model first.
+
+## Revisit interval and observation time
+
+Use `AcquisitionPoint.metrics().residence_s` for the nominal moving
+window. For stationary imaging the host supplies its dwell. A host
+calculates each target's ordered (start, usable duration) windows and
+the complete cycle, including motion, reversals, settling and idle time.
+`score_revisit_cycle` in `planner.revisit_cycle` evaluates those windows
+against the minimum observation and maximum start-to-start interval.
+
+```python
+from planner import score_revisit_cycle
+
+result = score_revisit_cycle(
+    [(1.0, 0.6), (8.0, 0.6)],
+    cycle_s=20.0,
+    observation_s=0.5,
+    revisit_s=12.0,
+    horizon_s=3600.0,
+)
+assert result.max_gap_s == 13.0
+assert not result.qualified
+```
+
+The return leg sets the worst gap in this example. Sum `target_seconds`
+over unique targets to integrate the qualified series spans. Use
+`observed_target_seconds` for the amount sampled at the requested dwell.
+A host must reject missing mandatory targets before comparing utilities.
+A group count applies only to targets sharing the same windows.
+These metrics do not establish that spot identity persists across visits.
+
+The optional `prediction_radius_um` sensitivity calculation uses caller-supplied
+uncertainties for overlapping frames. It makes no inference from a static survey.
+
+## Mixed landing and treadmill routes
+
+Method 8 combines stationary landing bursts at high-priority fields with local
+treadmill lanes for the remaining covered targets in one ordered, repeated
+cycle. Both observation modes use the same minimum window and are scored
+jointly against the maximum revisit interval. `build_hybrid_candidate` in
+`planner.hybrid_revisit` constructs a mixed candidate from typed targets,
+fields, geometry, speed brackets and transition costs; `build_landing_candidate`
+and `build_treadmill_candidate` construct method 7 and method 5 baselines on the
+same targets, and `compare_candidates` ranks them so method 8 is selected only
+when it is better. `score_hybrid_row` validates and rescoring a method 8 route
+row. See [hybrid_revisit.md](hybrid_revisit.md) for the model, row schema,
+provenance and limitations.
